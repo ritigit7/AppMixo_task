@@ -247,6 +247,261 @@ def show_single_order_page(fraud_model):
         else:
             st.success("✅ No major risk factors detected")
 
+def show_csv_upload_page(fraud_model):
+    """Page for uploading CSV and batch fraud detection"""
+    st.header("📤 Batch CSV Upload - Fraud Detection")
+    st.write("Upload your own CSV file with order data to get fraud predictions for all orders")
+    
+    # Instructions
+    with st.expander("📋 CSV Format Requirements", expanded=True):
+        st.markdown("""
+        Your CSV file must contain the following columns:
+        
+        | Column Name | Type | Description | Example |
+        |------------|------|-------------|---------|
+        | `order_id` | string | Unique order identifier | ORD12345 |
+        | `customer_email` | string | Customer email address | customer@example.com |
+        | `billing_country` | string | Billing country code | US, CA, GB, etc. |
+        | `shipping_country` | string | Shipping country code | US, CA, GB, etc. |
+        | `ip_country` | string | IP geolocation country | US, CA, GB, etc. |
+        | `amount` | float | Order amount in USD | 299.99 |
+        | `is_first_time_buyer` | boolean | First-time customer? | True/False or 1/0 |
+        | `payment_avs_result` | string | AVS verification result | Y, N, P, U |
+        | `payment_cvv_result` | string | CVV verification result | M, N, P, U |
+        | `num_orders_last_7_days` | integer | Order velocity | 0, 1, 2, ... |
+        | `device_fingerprint_match` | boolean | Device matches? | True/False or 1/0 |
+        | `order_hour` | integer | Hour of order (0-23) | 14 |
+        
+        **Optional**: `chargeback_flag` (0 or 1) - if you have actual fraud labels for validation
+        """)
+        
+        # Download sample CSV
+        sample_df = pd.DataFrame([
+            {
+                'order_id': 'ORD001',
+                'customer_email': 'john@gmail.com',
+                'billing_country': 'US',
+                'shipping_country': 'US',
+                'ip_country': 'US',
+                'amount': 99.99,
+                'is_first_time_buyer': False,
+                'payment_avs_result': 'Y',
+                'payment_cvv_result': 'M',
+                'num_orders_last_7_days': 1,
+                'device_fingerprint_match': True,
+                'order_hour': 14
+            },
+            {
+                'order_id': 'ORD002',
+                'customer_email': 'temp@tempmail.com',
+                'billing_country': 'US',
+                'shipping_country': 'BR',
+                'ip_country': 'IN',
+                'amount': 1299.99,
+                'is_first_time_buyer': True,
+                'payment_avs_result': 'N',
+                'payment_cvv_result': 'N',
+                'num_orders_last_7_days': 5,
+                'device_fingerprint_match': False,
+                'order_hour': 3
+            }
+        ])
+        
+        csv_sample = sample_df.to_csv(index=False)
+        st.download_button(
+            label="📥 Download Sample CSV Template",
+            data=csv_sample,
+            file_name="sample_orders.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+    
+    st.markdown("---")
+    
+    # File upload
+    uploaded_file = st.file_uploader("Choose a CSV file", type=['csv'], accept_multiple_files=False)
+    
+    if uploaded_file is not None:
+        try:
+            # Read CSV
+            df = pd.read_csv(uploaded_file)
+            
+            st.success(f"✅ File uploaded successfully! Found {len(df)} orders")
+            
+            # Validate required columns
+            required_columns = [
+                'order_id', 'customer_email', 'billing_country', 'shipping_country',
+                'ip_country', 'amount', 'is_first_time_buyer', 'payment_avs_result',
+                'payment_cvv_result', 'num_orders_last_7_days', 'device_fingerprint_match',
+                'order_hour'
+            ]
+            
+            missing_columns = [col for col in required_columns if col not in df.columns]
+            
+            if missing_columns:
+                st.error(f"❌ Missing required columns: {', '.join(missing_columns)}")
+                st.info("Please ensure your CSV has all required columns. Download the sample template above.")
+                return
+            
+            # Show preview
+            st.subheader("📋 Data Preview")
+            st.dataframe(df.head(10), use_container_width=True)
+            
+            # Process button
+            if st.button("🔍 Analyze All Orders for Fraud", type="primary", use_container_width=True):
+                with st.spinner("Analyzing orders... This may take a moment..."):
+                    # Add placeholder chargeback_flag if not present
+                    if 'chargeback_flag' not in df.columns:
+                        df['chargeback_flag'] = 0
+                    
+                    # Get predictions
+                    try:
+                        predictions = []
+                        for idx, row in df.iterrows():
+                            order_df = pd.DataFrame([row])
+                            result = fraud_model.predict_fraud_score(order_df)
+                            predictions.append({
+                                'fraud_probability': result['fraud_probability'],
+                                'risk_level': result['risk_level'],
+                                'recommendation': result['recommendation'],
+                                'is_fraud_prediction': result['is_fraud']
+                            })
+                        
+                        # Add predictions to dataframe
+                        pred_df = pd.DataFrame(predictions)
+                        results_df = pd.concat([df.reset_index(drop=True), pred_df], axis=1)
+                        
+                        st.success("✅ Analysis complete!")
+                        
+                        # Summary metrics
+                        st.subheader("📊 Summary Statistics")
+                        col1, col2, col3, col4 = st.columns(4)
+                        
+                        with col1:
+                            st.metric("Total Orders", len(results_df))
+                        with col2:
+                            high_risk = (results_df['risk_level'] == 'HIGH').sum()
+                            st.metric("High Risk Orders", high_risk, delta=f"{high_risk/len(results_df)*100:.1f}%")
+                        with col3:
+                            medium_risk = (results_df['risk_level'] == 'MEDIUM').sum()
+                            st.metric("Medium Risk Orders", medium_risk, delta=f"{medium_risk/len(results_df)*100:.1f}%")
+                        with col4:
+                            low_risk = (results_df['risk_level'] == 'LOW').sum()
+                            st.metric("Low Risk Orders", low_risk, delta=f"{low_risk/len(results_df)*100:.1f}%")
+                        
+                        st.markdown("---")
+                        
+                        # Visualizations
+                        col1, col2 = st.columns(2)
+                        
+                        with col1:
+                            # Risk distribution pie chart
+                            risk_counts = results_df['risk_level'].value_counts()
+                            fig = px.pie(
+                                values=risk_counts.values,
+                                names=risk_counts.index,
+                                title='Risk Level Distribution',
+                                color=risk_counts.index,
+                                color_discrete_map={'LOW': '#00cc66', 'MEDIUM': '#ffaa00', 'HIGH': '#ff4444'}
+                            )
+                            st.plotly_chart(fig, use_container_width=True)
+                        
+                        with col2:
+                            # Fraud probability distribution
+                            fig = px.histogram(
+                                results_df,
+                                x='fraud_probability',
+                                nbins=20,
+                                title='Fraud Probability Distribution',
+                                labels={'fraud_probability': 'Fraud Probability'},
+                                color_discrete_sequence=['#1f77b4']
+                            )
+                            fig.add_vline(x=0.5, line_dash="dash", line_color="orange", 
+                                         annotation_text="Medium Risk Threshold")
+                            fig.add_vline(x=0.8, line_dash="dash", line_color="red", 
+                                         annotation_text="High Risk Threshold")
+                            st.plotly_chart(fig, use_container_width=True)
+                        
+                        # Results table
+                        st.subheader("📋 Detailed Results")
+                        
+                        # Filter options
+                        filter_option = st.selectbox(
+                            "Filter by Risk Level",
+                            ["All Orders", "High Risk Only", "Medium Risk Only", "Low Risk Only"]
+                        )
+                        
+                        if filter_option == "High Risk Only":
+                            display_df = results_df[results_df['risk_level'] == 'HIGH']
+                        elif filter_option == "Medium Risk Only":
+                            display_df = results_df[results_df['risk_level'] == 'MEDIUM']
+                        elif filter_option == "Low Risk Only":
+                            display_df = results_df[results_df['risk_level'] == 'LOW']
+                        else:
+                            display_df = results_df
+                        
+                        # Display with color coding
+                        st.dataframe(
+                            display_df.style.apply(
+                                lambda x: ['background-color: #ffcccc' if v == 'HIGH' 
+                                          else 'background-color: #fff4cc' if v == 'MEDIUM'
+                                          else 'background-color: #ccffcc' if v == 'LOW'
+                                          else '' for v in x],
+                                subset=['risk_level']
+                            ),
+                            use_container_width=True,
+                            height=400
+                        )
+                        
+                        # Download results
+                        st.markdown("---")
+                        st.subheader("💾 Download Results")
+                        
+                        col1, col2 = st.columns(2)
+                        
+                        with col1:
+                            # Full results CSV
+                            csv_full = results_df.to_csv(index=False)
+                            st.download_button(
+                                label="📥 Download Full Results (CSV)",
+                                data=csv_full,
+                                file_name="fraud_detection_results.csv",
+                                mime="text/csv",
+                                use_container_width=True
+                            )
+                        
+                        with col2:
+                            # High risk only CSV
+                            high_risk_df = results_df[results_df['risk_level'] == 'HIGH']
+                            csv_high_risk = high_risk_df.to_csv(index=False)
+                            st.download_button(
+                                label="📥 Download High Risk Orders Only (CSV)",
+                                data=csv_high_risk,
+                                file_name="high_risk_orders.csv",
+                                mime="text/csv",
+                                use_container_width=True,
+                                disabled=len(high_risk_df) == 0
+                            )
+                        
+                        # Action recommendations
+                        st.markdown("---")
+                        st.subheader("💡 Recommended Actions")
+                        
+                        if high_risk > 0:
+                            st.error(f"🚫 **{high_risk} High Risk Orders** - Recommend cancellation or additional verification")
+                        if medium_risk > 0:
+                            st.warning(f"⚠️ **{medium_risk} Medium Risk Orders** - Require ID verification before processing")
+                        if low_risk > 0:
+                            st.success(f"✅ **{low_risk} Low Risk Orders** - Safe to process automatically")
+                        
+                    except Exception as e:
+                        st.error(f"❌ Error during analysis: {str(e)}")
+                        st.info("Please check that your data format matches the requirements.")
+        
+        except Exception as e:
+            st.error(f"❌ Error reading CSV file: {str(e)}")
+            st.info("Please ensure your file is a valid CSV format.")
+
 def show_dataset_analysis_page(fraud_model):
     """Page for analyzing the dataset"""
     st.header("Dataset Analysis")
