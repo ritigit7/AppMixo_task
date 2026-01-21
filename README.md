@@ -73,7 +73,6 @@ jupyter notebook fraud_detection_demo.ipynb
 AppMixo_task/
 ├── generate_data.py              # Synthetic dataset generator
 ├── fraud_detection_model.py      # ML model training & evaluation
-├── api.py                        # FastAPI backend service
 ├── app.py                        # Streamlit interactive demo
 ├── fraud_detection_demo.ipynb    # Jupyter notebook walkthrough
 ├── requirements.txt              # Python dependencies
@@ -213,7 +212,6 @@ XGBoost was selected as the primary model because:
 
 - **ML Framework**: scikit-learn, XGBoost
 - **Data Processing**: Pandas, NumPy
-- **API**: FastAPI, Uvicorn
 - **UI**: Streamlit
 - **Visualization**: Plotly, Matplotlib, Seaborn
 - **Notebook**: Jupyter
